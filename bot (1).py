@@ -11,7 +11,7 @@ from aiogram.contrib.fsm_storage.memory import MemoryStorage
 from aiogram.dispatcher import FSMContext
 from aiogram.dispatcher.filters.state import State, StatesGroup
 from aiogram.types import (
-    ChatPermissions, InlineKeyboardMarkup, InlineKeyboardButton
+    ChatPermissions, InlineKeyboardMarkup, InlineKeyboardButton, LabeledPrice
 )
 
 
@@ -57,7 +57,7 @@ async def bot1_reply(message: types.Message):
 
 
 # ============================================================
-# БОТ 2: звёзды (внутренние), ивенты, наказания, теги
+# БОТ 2: звёзды (XTR), ивенты, наказания, теги
 # ============================================================
 TOKEN = os.environ["BOT_TOKEN_2"]
 ADMIN_ID = int(os.environ.get("ADMIN_ID", 8716054749))
@@ -110,28 +110,12 @@ def load_data():
     tags = load_json(TAGS_FILE, {})
 
 
-def save_balances():
-    save_json(DATA_FILE, balances)
-
-
-def save_events():
-    save_json(EVENTS_FILE, active_events)
-
-
-def save_pending():
-    save_json(PENDING_FILE, pending_events)
-
-
-def save_pending_actions():
-    save_json(PENDING_ACTIONS_FILE, pending_actions)
-
-
-def save_locks():
-    save_json(LOCKS_FILE, active_locks)
-
-
-def save_tags():
-    save_json(TAGS_FILE, tags)
+def save_balances(): save_json(DATA_FILE, balances)
+def save_events(): save_json(EVENTS_FILE, active_events)
+def save_pending(): save_json(PENDING_FILE, pending_events)
+def save_pending_actions(): save_json(PENDING_ACTIONS_FILE, pending_actions)
+def save_locks(): save_json(LOCKS_FILE, active_locks)
+def save_tags(): save_json(TAGS_FILE, tags)
 
 
 load_data()
@@ -143,36 +127,34 @@ class EventCreate(StatesGroup):
     duration = State()
 
 
+class TopupStates(StatesGroup):
+    amount = State()
+
+
 class TagCreate(StatesGroup):
     value = State()
 
 
-# --- ЦЕНЫ И ДЕЙСТВИЯ (внутренние ★) ---
+# --- ЦЕНЫ И ДЕЙСТВИЯ (1 звезда = 1 Telegram Star XTR) ---
 ACTIONS = {
-    # Муты
     "mute_15": {"price": 20,  "seconds": 900,  "action": "МУТ 15 МИН",  "emoji": "🔇", "tag": "#мут15"},
     "mute_30": {"price": 40,  "seconds": 1800, "action": "МУТ 30 МИН",  "emoji": "🔇", "tag": "#мут30"},
     "mute_60": {"price": 70,  "seconds": 3600, "action": "МУТ 1 ЧАС",   "emoji": "🤫", "tag": "#мут60"},
 
-    # Баны
     "ban_15":  {"price": 35,  "seconds": 900,  "action": "БАН 15 МИН", "emoji": "🚪", "tag": "#бан15"},
     "ban_30":  {"price": 50,  "seconds": 1800, "action": "БАН 30 МИН", "emoji": "🚪", "tag": "#бан30"},
     "ban_60":  {"price": 75,  "seconds": 3600, "action": "БАН 1 ЧАС",  "emoji": "💨", "tag": "#бан60"},
 
-    # Размут / разбан
     "unmute":  {"price": 50,  "seconds": 0,    "action": "РАЗМУТ",     "emoji": "🔊", "tag": "#размут", "special": "unmute"},
     "unban":   {"price": 75,  "seconds": 0,    "action": "РАЗБАН",     "emoji": "🔓", "tag": "#разбан", "special": "unban"},
 
-    # Настройки чата
     "avatar":  {"price": 130, "seconds": 0,    "action": "СМЕНИТЬ АВАТАРКУ ЧАТА", "emoji": "🖼", "tag": "#аватар", "special": "avatar"},
     "title":   {"price": 140, "seconds": 0,    "action": "СМЕНИТЬ НАЗВАНИЕ ЧАТА", "emoji": "✏️", "tag": "#название", "special": "title"},
 
-    # Блокировка чата
     "lock_15": {"price": 70,  "seconds": 900,  "action": "БЛОК ЧАТА 15 МИН", "emoji": "🔒", "tag": "#блок15", "special": "lock"},
     "lock_30": {"price": 100, "seconds": 1800, "action": "БЛОК ЧАТА 30 МИН", "emoji": "🔒", "tag": "#блок30", "special": "lock"},
     "lock_60": {"price": 150, "seconds": 3600, "action": "БЛОК ЧАТА 1 ЧАС",  "emoji": "🔒", "tag": "#блок60", "special": "lock"},
 
-    # Тег
     "tag":     {"price": 1,   "seconds": 0,    "action": "КУПИТЬ ТЕГ", "emoji": "🏷", "tag": "#тег", "special": "tag"},
 }
 
@@ -196,21 +178,18 @@ async def give_stars(message: types.Message):
     if message.from_user.id != ADMIN_ID:
         await message.answer(f"❌ Ты не админ. Твой ID: {message.from_user.id}")
         return
-
     args = message.text.split()
     if len(args) != 3:
         await message.answer("❌ Формат: /givestars <ID> <кол-во звёзд>")
         return
-
     try:
         target_id = args[1]
         amount = int(args[2])
         if amount <= 0:
             raise ValueError
-    except (IndexError, ValueError):
+    except Exception:
         await message.answer("❌ Ошибка формата.")
         return
-
     balances[target_id] = balances.get(target_id, 0) + amount
     save_balances()
     await message.answer(f"✅ Начислено {amount} ★ пользователю {target_id}")
@@ -231,25 +210,64 @@ async def cmd_start(message: types.Message):
             text=f"{data['emoji']} {data['action']} — {data['price']} ★",
             callback_data=key
         )])
+    buttons.append([InlineKeyboardButton(text="💳 Пополнить баланс (Telegram Stars)", callback_data="topup")])
 
     markup = InlineKeyboardMarkup(inline_keyboard=buttons)
 
     await message.answer(
         f"ДАРОВА\nУ тя бабок: {balances.get(uid, 0)} ★\n\n"
-        f"Выбирай наказание или тег. Пополнение — через админа (/givestars).",
+        f"Выбирай наказание, тег или пополни баланс через Telegram Stars.",
         reply_markup=markup
     )
 
 
-# --- ПРОФИЛЬ ---
-@dp.message_handler(commands=["me"])
-async def cmd_me(message: types.Message):
+# --- ПОПОЛНЕНИЕ ЧЕРЕЗ XTR (ИНВОЙС) ---
+@dp.callback_query_handler(lambda c: c.data == "topup", state="*")
+async def cb_topup(call: types.CallbackQuery, state: FSMContext):
+    await TopupStates.amount.set()
+    await call.message.answer("💳 Сколько звёзд купить? Введи число (например 100).")
+    await call.answer()
+
+
+@dp.message_handler(state=TopupStates.amount)
+async def topup_amount(message: types.Message, state: FSMContext):
+    try:
+        amount = int(message.text)
+        if amount <= 0:
+            raise ValueError
+    except Exception:
+        await message.answer("❌ Нужно положительное число. Ещё раз:")
+        return
+    await state.finish()
+
+    await bot.send_invoice(
+        chat_id=message.chat.id,
+        title=f"Пополнение {amount} ★",
+        description=f"Покупка {amount} звёзд для наказаний",
+        payload=f"topup:{amount}",
+        provider_token="",
+        currency="XTR",
+        prices=[LabeledPrice(label=f"{amount} звёзд", amount=amount)],
+        start_parameter="topup"
+    )
+
+
+@dp.pre_checkout_query_handler(lambda q: True)
+async def pre_checkout(query: types.PreCheckoutQuery):
+    await bot.answer_pre_checkout_query(query.id, ok=True)
+
+
+@dp.message_handler(content_types=types.ContentType.SUCCESSFUL_PAYMENT)
+async def successful_payment(message: types.Message):
     uid = str(message.from_user.id)
-    await message.answer(
-        f"👤 Профиль:\n"
-        f"ID: {uid}\n"
-        f"Баланс: {balances.get(uid, 0)} ★\n"
-        f"Тег: {tags.get(uid, '—')}"
+    amount = message.successful_payment.total_amount
+    balances[uid] = balances.get(uid, 0) + amount
+    save_balances()
+    await message.answer(f"✅ Оплачено {amount} ★. Баланс: {balances[uid]} ★")
+    await notify_admin(
+        f"💳 ЛОГ ПОПОЛНЕНИЯ\n"
+        f"Пользователь: {message.from_user.first_name} (@{message.from_user.username or '—'}, id={uid})\n"
+        f"Сумма: {amount} ★ (XTR)"
     )
 
 
@@ -261,7 +279,6 @@ async def cmd_event(message: types.Message):
     if message.chat.type != "private":
         await message.answer("❌ Создавать ивент можно только в личке с ботом.")
         return
-
     await EventCreate.name.set()
     await message.answer("🎮 Создание ивента.\n\nШаг 1/3: Введи НАЗВАНИЕ ивента.")
 
@@ -283,7 +300,7 @@ async def ev_cost(message: types.Message, state: FSMContext):
         cost = int(message.text)
         if cost <= 0:
             raise ValueError
-    except (ValueError, TypeError):
+    except Exception:
         await message.answer("❌ Нужно положительное число. Ещё раз:")
         return
     await state.update_data(cost=cost)
@@ -297,19 +314,14 @@ async def ev_duration(message: types.Message, state: FSMContext):
         duration = int(message.text)
         if duration <= 0:
             raise ValueError
-    except (ValueError, TypeError):
+    except Exception:
         await message.answer("❌ Нужно положительное число секунд. Ещё раз:")
         return
-
     data = await state.get_data()
     name, cost = data.get("name"), data.get("cost")
     await state.finish()
 
-    pending_events[str(ADMIN_ID)] = {
-        "name": name,
-        "cost": cost,
-        "duration": duration,
-    }
+    pending_events[str(ADMIN_ID)] = {"name": name, "cost": cost, "duration": duration}
     save_pending()
 
     await message.answer(
@@ -327,26 +339,18 @@ async def cmd_start_event(message: types.Message):
     if message.chat.type not in ("group", "supergroup"):
         await message.answer("❌ Запускать ивент можно только в группе.")
         return
-
     chat_id = str(message.chat.id)
     if chat_id in active_events:
         await message.answer("❌ В этом чате уже идёт ивент.")
         return
-
     pending = pending_events.get(str(ADMIN_ID))
     if not pending:
         await message.answer("❌ Нет готового ивента. Создай его в ЛС через /event.")
         return
-
     active_events[chat_id] = {
-        "name": pending["name"],
-        "cost": pending["cost"],
-        "duration": pending["duration"],
-        "leader_id": None,
-        "leader_name": None,
-        "leader_username": None,
-        "start_time": 0,
-        "warning_sent": False,
+        "name": pending["name"], "cost": pending["cost"], "duration": pending["duration"],
+        "leader_id": None, "leader_name": None, "leader_username": None,
+        "start_time": 0, "warning_sent": False,
     }
     save_events()
     pending_events.pop(str(ADMIN_ID), None)
@@ -391,7 +395,7 @@ async def cb_stop_event(call: types.CallbackQuery):
         await call.answer("❌ Уже не активен.", show_alert=True)
 
 
-# --- ПОКУПКА ТЕГА (FSM) ---
+# --- ПОКУПКА ТЕГА ---
 @dp.callback_query_handler(lambda c: c.data == "tag", state="*")
 async def cb_buy_tag(call: types.CallbackQuery, state: FSMContext):
     uid = str(call.from_user.id)
@@ -399,10 +403,8 @@ async def cb_buy_tag(call: types.CallbackQuery, state: FSMContext):
     if bal < 1:
         await call.answer("❌ Не хватает ★ (нужно 1)", show_alert=True)
         return
-
     balances[uid] = bal - 1
     save_balances()
-
     await call.message.edit_text("🏷 Введи свой тег (до 16 символов):")
     await TagCreate.value.set()
     await call.answer()
@@ -415,11 +417,9 @@ async def tag_value(message: types.Message, state: FSMContext):
     if not value or len(value) > 16:
         await message.answer("❌ Тег должен быть 1–16 символов. Ещё раз:")
         return
-
     tags[uid] = value
     save_tags()
     await state.finish()
-
     await message.answer(f"✅ Тег сохранён: «{value}»\nОн виден в /me.")
     await notify_admin(
         f"🏷 ЛОГ ПОКУПКИ ТЕГА\n"
@@ -428,12 +428,19 @@ async def tag_value(message: types.Message, state: FSMContext):
     )
 
 
+@dp.message_handler(commands=["me"])
+async def cmd_me(message: types.Message):
+    uid = str(message.from_user.id)
+    await message.answer(
+        f"👤 Профиль:\nID: {uid}\nБаланс: {balances.get(uid, 0)} ★\nТег: {tags.get(uid, '—')}"
+    )
+
+
 # --- ОБРАБОТКА СООБЩЕНИЙ ---
 @dp.message_handler(content_types=types.ContentType.TEXT)
 async def handle_all_messages(message: types.Message, state: FSMContext):
     if message.text and message.text.startswith('/'):
         return
-
     chat_id = message.chat.id
     user_id = message.from_user.id
     user_name = message.from_user.first_name or message.from_user.username or str(user_id)
@@ -445,24 +452,19 @@ async def handle_all_messages(message: types.Message, state: FSMContext):
             save_pending_actions()
             target = message.reply_to_message.from_user
             special = action_data.get("special")
-
             try:
                 if special == "unmute":
                     await bot.restrict_chat_member(
                         chat_id, target.id,
                         permissions=ChatPermissions(
-                            can_send_messages=True,
-                            can_send_media_messages=True,
-                            can_send_other_messages=True,
-                            can_add_web_page_previews=True
+                            can_send_messages=True, can_send_media_messages=True,
+                            can_send_other_messages=True, can_add_web_page_previews=True
                         )
                     )
                     await message.answer(f"🔊 {target.first_name} размучен. {action_data['tag']}")
-
                 elif special == "unban":
                     await bot.unban_chat_member(chat_id, target.id)
                     await message.answer(f"🔓 {target.first_name} разбанен. {action_data['tag']}")
-
                 elif action_data["action"].startswith("МУТ"):
                     until = int(time.time()) + action_data["seconds"]
                     await bot.restrict_chat_member(
@@ -471,22 +473,18 @@ async def handle_all_messages(message: types.Message, state: FSMContext):
                         until_date=until
                     )
                     await message.answer(f"{action_data['emoji']} {target.first_name} {action_data['action']}. {action_data['tag']}")
-
                 elif action_data["action"].startswith("БАН"):
                     until = int(time.time()) + action_data["seconds"]
                     await bot.ban_chat_member(chat_id, target.id, until_date=until)
                     await message.answer(f"{action_data['emoji']} {target.first_name} {action_data['action']}. {action_data['tag']}")
-
             except Exception as e:
                 log("punish error:", e)
                 await message.answer(f"❌ Ошибка при наказании: {e}")
-
             return
 
     event = active_events.get(str(chat_id))
     if not event:
         return
-
     if event["leader_id"] != user_id:
         event["leader_id"] = user_id
         event["leader_name"] = user_name
@@ -503,11 +501,9 @@ async def photo_handler(message: types.Message):
     chat_id = message.chat.id
     user_id = message.from_user.id
     key = f"{chat_id}:{user_id}"
-
     if key in pending_actions:
         action_data = pending_actions.pop(key)
         save_pending_actions()
-
         if action_data.get("special") == "avatar":
             photo = message.photo[-1]
             file = await bot.get_file(photo.file_id)
@@ -529,11 +525,9 @@ async def title_handler(message: types.Message):
     chat_id = message.chat.id
     user_id = message.from_user.id
     key = f"{chat_id}:{user_id}"
-
     if key in pending_actions:
         action_data = pending_actions.pop(key)
         save_pending_actions()
-
         if action_data.get("special") == "title":
             await bot.set_chat_title(chat_id, message.text[:255])
             await message.answer(f"✏️ Название чата изменено. {action_data['tag']}")
@@ -552,19 +546,16 @@ async def event_timer_loop():
         try:
             now = time.time()
             changed = False
-
             for chat_id, event in list(active_events.items()):
                 if not event.get("leader_id"):
                     continue
                 elapsed = now - event["start_time"]
                 remaining = event["duration"] - elapsed
-
                 if remaining <= 0:
                     winner_id = str(event["leader_id"])
                     prize = event["cost"]
                     balances[winner_id] = balances.get(winner_id, 0) + prize
                     save_balances()
-
                     text = (
                         f"🏆 ПОБЕДА! 🏆\n"
                         f"{mention(event)} удержал лидерство {event['duration']} сек!\n"
@@ -574,11 +565,9 @@ async def event_timer_loop():
                         await bot.send_message(int(chat_id), text)
                     except Exception as e:
                         log("send win fail:", e)
-
                     del active_events[chat_id]
                     changed = True
                     continue
-
                 if not event.get("warning_sent") and remaining <= 15:
                     event["warning_sent"] = True
                     changed = True
@@ -589,7 +578,6 @@ async def event_timer_loop():
                         )
                     except Exception as e:
                         log("send warn fail:", e)
-
             if changed:
                 save_events()
 
@@ -599,10 +587,8 @@ async def event_timer_loop():
                         await bot.set_chat_permissions(
                             int(chat_id),
                             ChatPermissions(
-                                can_send_messages=True,
-                                can_send_media_messages=True,
-                                can_send_other_messages=True,
-                                can_add_web_page_previews=True
+                                can_send_messages=True, can_send_media_messages=True,
+                                can_send_other_messages=True, can_add_web_page_previews=True
                             )
                         )
                         await bot.send_message(int(chat_id), f"🔓 Блокировка чата снята. {lock.get('tag','')}")
@@ -610,10 +596,8 @@ async def event_timer_loop():
                         log("unlock fail:", e)
                     del active_locks[chat_id]
                     save_locks()
-
         except Exception as e:
             log("timer error:", e)
-
         await asyncio.sleep(1)
 
 
@@ -664,10 +648,8 @@ async def buy_action(call: types.CallbackQuery):
             await bot.set_chat_permissions(
                 int(chat_id),
                 ChatPermissions(
-                    can_send_messages=False,
-                    can_send_media_messages=False,
-                    can_send_other_messages=False,
-                    can_add_web_page_previews=False
+                    can_send_messages=False, can_send_media_messages=False,
+                    can_send_other_messages=False, can_add_web_page_previews=False
                 )
             )
             await bot.send_message(int(chat_id), f"🔒 {data['action']}. {data['tag']}")
