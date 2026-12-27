@@ -11,7 +11,7 @@ from aiogram.contrib.fsm_storage.memory import MemoryStorage
 from aiogram.dispatcher import FSMContext
 from aiogram.dispatcher.filters.state import State, StatesGroup
 from aiogram.types import (
-    ChatPermissions, InlineKeyboardMarkup, InlineKeyboardButton, LabeledPrice
+    ChatPermissions, InlineKeyboardMarkup, InlineKeyboardButton
 )
 
 
@@ -57,7 +57,7 @@ async def bot1_reply(message: types.Message):
 
 
 # ============================================================
-# БОТ 2: звёзды, ивенты, наказания, теги
+# БОТ 2: звёзды (внутренние), ивенты, наказания, теги
 # ============================================================
 TOKEN = os.environ["BOT_TOKEN_2"]
 ADMIN_ID = int(os.environ.get("ADMIN_ID", 8716054749))
@@ -147,7 +147,7 @@ class TagCreate(StatesGroup):
     value = State()
 
 
-# --- ЦЕНЫ И ДЕЙСТВИЯ (1 звезда = 1 Telegram Star) ---
+# --- ЦЕНЫ И ДЕЙСТВИЯ (внутренние ★) ---
 ACTIONS = {
     # Муты
     "mute_15": {"price": 20,  "seconds": 900,  "action": "МУТ 15 МИН",  "emoji": "🔇", "tag": "#мут15"},
@@ -190,7 +190,7 @@ async def notify_admin(text: str):
         log("notify_admin fail:", e)
 
 
-# --- КОМАНДА ДЛЯ АДМИНА (НАЧИСЛЕНИЕ) ---
+# --- АДМИН: НАЧИСЛЕНИЕ ЗВЁЗД ---
 @dp.message_handler(commands=["givestars"])
 async def give_stars(message: types.Message):
     if message.from_user.id != ADMIN_ID:
@@ -214,6 +214,7 @@ async def give_stars(message: types.Message):
     balances[target_id] = balances.get(target_id, 0) + amount
     save_balances()
     await message.answer(f"✅ Начислено {amount} ★ пользователю {target_id}")
+    await notify_admin(f"⭐ Начислено {amount} ★ пользователю {target_id}")
 
 
 # --- СТАРТ / МАГАЗИН ---
@@ -230,68 +231,25 @@ async def cmd_start(message: types.Message):
             text=f"{data['emoji']} {data['action']} — {data['price']} ★",
             callback_data=key
         )])
-    buttons.append([InlineKeyboardButton(text="💳 Пополнить баланс", callback_data="topup")])
 
     markup = InlineKeyboardMarkup(inline_keyboard=buttons)
 
     await message.answer(
         f"ДАРОВА\nУ тя бабок: {balances.get(uid, 0)} ★\n\n"
-        f"Выбирай наказание, тег или пополни баланс.",
+        f"Выбирай наказание или тег. Пополнение — через админа (/givestars).",
         reply_markup=markup
     )
 
 
-# --- ПОПОЛНЕНИЕ ЧЕРЕЗ XTR ---
-class TopupStates(StatesGroup):
-    amount = State()
-
-
-@dp.callback_query_handler(lambda c: c.data == "topup", state="*")
-async def cb_topup(call: types.CallbackQuery, state: FSMContext):
-    await TopupStates.amount.set()
-    await call.message.answer("💳 Сколько звёзд купить? Введи число (например 100).")
-    await call.answer()
-
-
-@dp.message_handler(state=TopupStates.amount)
-async def topup_amount(message: types.Message, state: FSMContext):
-    try:
-        amount = int(message.text)
-        if amount <= 0:
-            raise ValueError
-    except Exception:
-        await message.answer("❌ Нужно положительное число. Ещё раз:")
-        return
-    await state.finish()
-
-    await bot.send_invoice(
-        chat_id=message.chat.id,
-        title=f"Пополнение {amount} ★",
-        description=f"Покупка {amount} звёзд для наказаний",
-        payload=f"topup:{amount}",
-        provider_token="",
-        currency="XTR",
-        prices=[LabeledPrice(label=f"{amount} звёзд", amount=amount)],
-        start_parameter="topup"
-    )
-
-
-@dp.pre_checkout_query_handler(lambda q: True)
-async def pre_checkout(query: types.PreCheckoutQuery):
-    await bot.answer_pre_checkout_query(query.id, ok=True)
-
-
-@dp.message_handler(content_types=types.ContentType.SUCCESSFUL_PAYMENT)
-async def successful_payment(message: types.Message):
+# --- ПРОФИЛЬ ---
+@dp.message_handler(commands=["me"])
+async def cmd_me(message: types.Message):
     uid = str(message.from_user.id)
-    amount = message.successful_payment.total_amount
-    balances[uid] = balances.get(uid, 0) + amount
-    save_balances()
-    await message.answer(f"✅ Оплачено {amount} ★. Баланс: {balances[uid]} ★")
-    await notify_admin(
-        f"💳 ЛОГ ПОПОЛНЕНИЯ\n"
-        f"Пользователь: {message.from_user.first_name} (@{message.from_user.username or '—'}, id={uid})\n"
-        f"Сумма: {amount} ★"
+    await message.answer(
+        f"👤 Профиль:\n"
+        f"ID: {uid}\n"
+        f"Баланс: {balances.get(uid, 0)} ★\n"
+        f"Тег: {tags.get(uid, '—')}"
     )
 
 
@@ -462,24 +420,11 @@ async def tag_value(message: types.Message, state: FSMContext):
     save_tags()
     await state.finish()
 
-    await message.answer(f"✅ Тег сохранён: «{value}» (#тег)\nОн виден в сообщениях бота и в /me.")
-
+    await message.answer(f"✅ Тег сохранён: «{value}»\nОн виден в /me.")
     await notify_admin(
         f"🏷 ЛОГ ПОКУПКИ ТЕГА\n"
         f"Пользователь: {message.from_user.first_name} (@{message.from_user.username or '—'}, id={uid})\n"
         f"Купил тег: «{value}» за 1 ★"
-    )
-
-
-@dp.message_handler(commands=["me"])
-async def cmd_me(message: types.Message):
-    uid = str(message.from_user.id)
-    tag = tags.get(uid, "—")
-    await message.answer(
-        f"👤 Твой профиль:\n"
-        f"ID: {uid}\n"
-        f"Баланс: {balances.get(uid, 0)} ★\n"
-        f"Тег: {tag}"
     )
 
 
@@ -493,7 +438,6 @@ async def handle_all_messages(message: types.Message, state: FSMContext):
     user_id = message.from_user.id
     user_name = message.from_user.first_name or message.from_user.username or str(user_id)
 
-    # --- Наказания (реплай) ---
     if message.reply_to_message and message.reply_to_message.from_user:
         key = f"{chat_id}:{user_id}"
         if key in pending_actions:
@@ -573,8 +517,7 @@ async def photo_handler(message: types.Message):
                 await bot.set_chat_photo(chat_id, photo=types.InputFile(f))
             await message.answer(f"🖼 Аватарка чата изменена. {action_data['tag']}")
             await notify_admin(
-                f"🖼 ЛОГ СМЕНЫ АВАТАРКИ\n"
-                f"Чат: {chat_id}\n"
+                f"🖼 ЛОГ СМЕНЫ АВАТАРКИ\nЧат: {chat_id}\n"
                 f"Купил: {message.from_user.first_name} (@{message.from_user.username or '—'})\n"
                 f"Цена: {action_data['price']} ★"
             )
@@ -595,8 +538,7 @@ async def title_handler(message: types.Message):
             await bot.set_chat_title(chat_id, message.text[:255])
             await message.answer(f"✏️ Название чата изменено. {action_data['tag']}")
             await notify_admin(
-                f"✏️ ЛОГ СМЕНЫ НАЗВАНИЯ\n"
-                f"Чат: {chat_id}\n"
+                f"✏️ ЛОГ СМЕНЫ НАЗВАНИЯ\nЧат: {chat_id}\n"
                 f"Купил: {message.from_user.first_name} (@{message.from_user.username or '—'})\n"
                 f"Новое название: {message.text[:255]}\n"
                 f"Цена: {action_data['price']} ★"
@@ -651,7 +593,6 @@ async def event_timer_loop():
             if changed:
                 save_events()
 
-            # Лок чата
             for chat_id, lock in list(active_locks.items()):
                 if now >= lock["until"]:
                     try:
