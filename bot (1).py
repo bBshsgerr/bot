@@ -52,7 +52,7 @@ async def bot1_reply(message: types.Message):
 
 
 # ============================================================
-# БОТ 2: настоящие Telegram Stars (XTR)
+# БОТ 2: ТОЛЬКО настоящие Telegram Stars (XTR)
 # ============================================================
 TOKEN = os.environ["BOT_TOKEN_2"]
 ADMIN_ID = int(os.environ.get("ADMIN_ID", 8716054749))
@@ -64,7 +64,7 @@ bot = Bot(token=TOKEN)
 storage = MemoryStorage()
 dp = Dispatcher(bot, storage=storage)
 
-pending_payments = {}  # chat_id:user_id -> action key
+pending_payments = {}
 active_locks = {}
 tags = {}
 
@@ -94,16 +94,9 @@ active_locks = load_json(LOCKS_FILE, {})
 tags = load_json(TAGS_FILE, {})
 
 
-def save_pending():
-    save_json(PENDING_FILE, pending_payments)
-
-
-def save_locks():
-    save_json(LOCKS_FILE, active_locks)
-
-
-def save_tags():
-    save_json(TAGS_FILE, tags)
+def save_pending(): save_json(PENDING_FILE, pending_payments)
+def save_locks(): save_json(LOCKS_FILE, active_locks)
+def save_tags(): save_json(TAGS_FILE, tags)
 
 
 class TagCreate(StatesGroup):
@@ -157,7 +150,7 @@ async def cmd_start(message: types.Message):
     )
 
 
-# --- ПОКУПКА → ИНВОЙС ---
+# --- ПОКУПКА → ИНВОЙС (XTR) ---
 @dp.callback_query_handler(lambda c: c.data in ACTIONS, state="*")
 async def buy_action(call: types.CallbackQuery):
     key = call.data
@@ -165,12 +158,9 @@ async def buy_action(call: types.CallbackQuery):
     chat_id = call.message.chat.id
     uid = call.from_user.id
 
-    pending_payments[f"{chat_id}:{uid}"] = key
-    save_pending()
-
     await bot.send_invoice(
         chat_id=chat_id,
-        title=f"{data['action']}",
+        title=data['action'],
         description=f"Тег: {data['tag']}",
         payload=f"action:{key}:{chat_id}:{uid}",
         provider_token="",
@@ -190,8 +180,7 @@ async def pre_checkout(query: types.PreCheckoutQuery):
 async def successful_payment(message: types.Message):
     payload = message.successful_payment.invoice_payload
     amount = message.successful_payment.total_amount
-    uid = message.from_user.id
-    chat_id = message.chat.id
+    uid = str(message.from_user.id)
 
     try:
         _, key, chat_id_str, uid_str = payload.split(":")
@@ -233,22 +222,22 @@ async def successful_payment(message: types.Message):
         return
 
     if special == "tag":
-        await message.answer("🏷 Введи свой тег (до 16 символов):")
         pending_payments[f"tag:{uid}"] = "tag"
         save_pending()
+        await message.answer("🏷 Введи свой тег (до 16 символов):")
         await TagCreate.value.set()
         return
 
     if special == "avatar":
-        await message.answer("🖼 Пришли фото для аватарки чата.")
         pending_payments[f"avatar:{chat_id_str}:{uid}"] = "avatar"
         save_pending()
+        await message.answer("🖼 Пришли фото для аватарки чата.")
         return
 
     if special == "title":
-        await message.answer("✏️ Напиши новое название чата.")
         pending_payments[f"title:{chat_id_str}:{uid}"] = "title"
         save_pending()
+        await message.answer("✏️ Напиши новое название чата.")
         return
 
     # мут/бан/размут/разбан — ждём реплай
@@ -318,6 +307,13 @@ async def tag_value(message: types.Message, state: FSMContext):
     await state.finish()
     await message.answer(f"✅ Тег сохранён: «{value}»")
     await notify_admin(f"🏷 ЛОГ ТЕГА\nПользователь: id={uid}\nТег: «{value}»")
+
+
+# --- ПРОФИЛЬ ---
+@dp.message_handler(commands=["me"])
+async def cmd_me(message: types.Message):
+    uid = str(message.from_user.id)
+    await message.answer(f"👤 Профиль:\nID: {uid}\nТег: {tags.get(uid, '—')}")
 
 
 # --- ФОТО ДЛЯ АВАТАРКИ ---
