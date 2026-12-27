@@ -145,7 +145,7 @@ async def cmd_start(message: types.Message):
         )])
     markup = InlineKeyboardMarkup(inline_keyboard=buttons)
     await message.answer(
-        "ДАРОВА\nВыбирай наказание/тег. Оплата — настоящие Telegram Stars (XTR).",
+        "ДАРОВА\nВыбирай кнопку",
         reply_markup=markup
     )
 
