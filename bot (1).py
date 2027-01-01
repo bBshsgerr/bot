@@ -34,25 +34,20 @@ def run_dummy_server():
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
 
-# ============================================================
-# БОТ: XTR, админ, наказания, тег, 🎰 777
-# ============================================================
 TOKEN = os.environ.get("BOT_TOKEN_2") or os.environ.get("BOT_TOKEN")
 ADMIN_ID = int(os.environ.get("ADMIN_ID", 8716054749))
 
-BALANCES_FILE = "balances.json"
 PENDING_FILE = "pending_payments.json"
 LOCKS_FILE = "locks.json"
 TAGS_FILE = "tags.json"
 
 JACKPOT_COOLDOWN = 60
-JACKPOT_REWARD = 100
+JACKPOT_REWARD = 100  # это не баланс, а просто текст в сообщении
 
 bot = Bot(token=TOKEN)
 storage = MemoryStorage()
 dp = Dispatcher(bot, storage=storage)
 
-balances = {}
 pending_payments = {}
 active_locks = {}
 tags = {}
@@ -79,13 +74,11 @@ def save_json(path, data):
         log(f"save {path} fail:", e)
 
 
-balances = load_json(BALANCES_FILE, {})
 pending_payments = load_json(PENDING_FILE, {})
 active_locks = load_json(LOCKS_FILE, {})
 tags = load_json(TAGS_FILE, {})
 
 
-def save_balances(): save_json(BALANCES_FILE, balances)
 def save_pending(): save_json(PENDING_FILE, pending_payments)
 def save_locks(): save_json(LOCKS_FILE, active_locks)
 def save_tags(): save_json(TAGS_FILE, tags)
@@ -120,29 +113,8 @@ async def notify_admin(text: str):
         log("notify_admin fail:", e)
 
 
-@dp.message_handler(commands=["gadmin"])
-async def gadmin(message: types.Message):
-    if message.from_user.id != ADMIN_ID:
-        await message.answer("❌ Ты не админ.")
-        return
-    args = message.text.split()
-    if len(args) < 2:
-        await message.answer("❌ Формат: /gadmin <ID> [кол-во]")
-        return
-    target_id = args[1]
-    amount = int(args[2]) if len(args) >= 3 and args[2].lstrip('-').isdigit() else 1000
-    balances[target_id] = balances.get(target_id, 0) + amount
-    save_balances()
-    await message.answer(f"✅ Начислено {amount} ★ пользователю {target_id}")
-    await notify_admin(f"⭐ /gadmin: начислено {amount} ★ пользователю {target_id}")
-
-
 @dp.message_handler(commands=['start'])
 async def cmd_start(message: types.Message):
-    uid = str(message.from_user.id)
-    if uid not in balances:
-        balances[uid] = 0
-        save_balances()
     buttons = []
     for key, data in ACTIONS.items():
         buttons.append([InlineKeyboardButton(
@@ -151,7 +123,7 @@ async def cmd_start(message: types.Message):
         )])
     markup = InlineKeyboardMarkup(inline_keyboard=buttons)
     await message.answer(
-        f"ДАРОВА\nУ тя баланс: {balances.get(uid, 0)} ★\n\nВыбирай кнопку.",
+        "ДАРОВА\nВыбирай кнопку",
         reply_markup=markup
     )
 
@@ -161,15 +133,7 @@ async def buy_action(call: types.CallbackQuery):
     key = call.data
     data = ACTIONS[key]
     chat_id = call.message.chat.id
-    uid = str(call.from_user.id)
-    price = data["price"]
-
-    if balances.get(uid, 0) >= price:
-        balances[uid] -= price
-        save_balances()
-        await call.answer(f"✅ Списано {price} ★ с баланса", show_alert=True)
-        await after_payment(uid, chat_id, key, price)
-        return
+    uid = call.from_user.id
 
     await bot.send_invoice(
         chat_id=chat_id,
@@ -178,7 +142,7 @@ async def buy_action(call: types.CallbackQuery):
         payload=f"action:{key}:{chat_id}:{uid}",
         provider_token="",
         currency="XTR",
-        prices=[LabeledPrice(label=data['action'], amount=price)],
+        prices=[LabeledPrice(label=data['action'], amount=data['price'])],
         start_parameter="buy_action"
     )
     await call.answer()
@@ -197,25 +161,21 @@ async def successful_payment(message: types.Message):
 
     try:
         _, key, chat_id_str, uid_str = payload.split(":")
+        data = ACTIONS[key]
     except Exception as e:
         log("payload parse fail:", e)
         await message.answer("❌ Ошибка платежа.")
         return
 
-    await message.answer(f"✅ Оплачено {amount} ★ (XTR)")
+    await message.answer(f"✅ Оплачено {amount} ★ (XTR)\nДействие: {data['action']}")
     await notify_admin(
         f"💳 ЛОГ ОПЛАТЫ XTR\n"
         f"Пользователь: {message.from_user.first_name} (@{message.from_user.username or '—'}, id={uid})\n"
         f"Чат: {chat_id_str}\n"
-        f"Действие: {key} за {amount} ★"
+        f"Купил: {data['action']} за {amount} ★"
     )
-    await after_payment(uid_str, int(chat_id_str), key, amount)
 
-
-async def after_payment(uid: str, chat_id: int, key: str, amount: int):
-    data = ACTIONS[key]
     special = data.get("special")
-    chat_id_str = str(chat_id)
 
     if special == "lock":
         until = time.time() + data["seconds"]
@@ -223,13 +183,13 @@ async def after_payment(uid: str, chat_id: int, key: str, amount: int):
         save_locks()
         try:
             await bot.set_chat_permissions(
-                chat_id,
+                int(chat_id_str),
                 ChatPermissions(
                     can_send_messages=False, can_send_media_messages=False,
                     can_send_other_messages=False, can_add_web_page_previews=False
                 )
             )
-            await bot.send_message(chat_id, f"🔒 {data['action']}. {data['tag']}")
+            await bot.send_message(int(chat_id_str), f"🔒 {data['action']}. {data['tag']}")
         except Exception as e:
             log("lock fail:", e)
         return
@@ -237,28 +197,27 @@ async def after_payment(uid: str, chat_id: int, key: str, amount: int):
     if special == "tag":
         pending_payments[f"tag:{uid}"] = "tag"
         save_pending()
-        await bot.send_message(chat_id, "🏷 Введи свой тег (до 16 символов):")
+        await message.answer("🏷 Введи свой тег (до 16 символов):")
         await TagCreate.value.set()
         return
 
     if special == "avatar":
         pending_payments[f"avatar:{chat_id_str}:{uid}"] = "avatar"
         save_pending()
-        await bot.send_message(chat_id, "🖼 Пришли фото для аватарки чата.")
+        await message.answer("🖼 Пришли фото для аватарки чата.")
         return
 
     if special == "title":
         pending_payments[f"title:{chat_id_str}:{uid}"] = "title"
         save_pending()
-        await bot.send_message(chat_id, "✏️ Напиши новое название чата.")
+        await message.answer("✏️ Напиши новое название чата.")
         return
 
     pending_payments[f"{chat_id_str}:{uid}"] = key
     save_pending()
-    await bot.send_message(chat_id, "📌 Сделай РЕПЛАЙ на сообщение цели.")
+    await message.answer("📌 Сделай РЕПЛАЙ на сообщение цели.")
 
 
-# --- 🎰 СЛОТ ---
 @dp.message_handler(content_types=types.ContentType.DICE)
 async def slot_handler(message: types.Message):
     dice = message.dice
@@ -273,20 +232,16 @@ async def slot_handler(message: types.Message):
 
         if now - jackpot_last.get(key, 0) >= JACKPOT_COOLDOWN:
             jackpot_last[key] = now
-            balances[uid] = balances.get(uid, 0) + JACKPOT_REWARD
-            save_balances()
             await message.reply(
-                f"🎰 {message.from_user.mention} выбил 777 и получает приз! +{JACKPOT_REWARD} ★"
+                f"🎰 {message.from_user.mention} выбил 777 и получает приз!"
             )
             await notify_admin(
                 f"🎰 ЛОГ 777 (слот)\n"
                 f"Пользователь: {message.from_user.first_name} (@{message.from_user.username or '—'}, id={uid})\n"
-                f"Чат: {chat_id}\n"
-                f"Начислено: {JACKPOT_REWARD} ★"
+                f"Чат: {chat_id}"
             )
 
 
-# --- ТЕКСТ: наказания по реплаю ---
 @dp.message_handler(content_types=types.ContentType.TEXT)
 async def handle_all(message: types.Message, state: FSMContext):
     if message.text and message.text.startswith('/'):
@@ -351,7 +306,7 @@ async def tag_value(message: types.Message, state: FSMContext):
 @dp.message_handler(commands=["me"])
 async def cmd_me(message: types.Message):
     uid = str(message.from_user.id)
-    await message.answer(f"👤 Профиль:\nID: {uid}\nБаланс: {balances.get(uid, 0)} ★\nТег: {tags.get(uid, '—')}")
+    await message.answer(f"👤 Профиль:\nID: {uid}\nТег: {tags.get(uid, '—')}")
 
 
 @dp.message_handler(content_types=types.ContentType.PHOTO)
